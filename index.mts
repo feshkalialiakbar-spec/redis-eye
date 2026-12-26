@@ -7,11 +7,16 @@ import type {
 } from "./contracts.mjs";
 import { parseRequest } from "./validate.mjs";
 export type * from "./contracts.mjs";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { execute } from "./engine.mjs";
 import { failure } from "./transport.mjs";
 
+const { version } = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+) as { version: string };
+const assetPath = `assets/${encodeURIComponent(version)}/`;
 const assets = new Map<string, [string, string]>([
   ["", ["../ui/index.html", "text/html"]],
   ["app.mjs", ["app.mjs", "text/javascript"]],
@@ -107,12 +112,17 @@ export function createRedisEye({
     const { pathname } = new URL(request.url);
     if (pathname !== basePath && !pathname.startsWith(basePath + "/"))
       return json({ error: "missing" }, 404);
-    const route = pathname.slice(basePath.length + 1);
-    const rpc = route === "rpc";
+    const requestedPath = pathname.slice(basePath.length + 1);
+    const rpc = requestedPath === "rpc";
+    const route = requestedPath.startsWith(assetPath)
+      ? requestedPath.slice(assetPath.length)
+      : requestedPath;
     if (
       rpc
         ? request.method !== "POST"
-        : request.method !== "GET" || !assets.has(route)
+        : request.method !== "GET" ||
+          !assets.has(route) ||
+          (route === "" && requestedPath !== "")
     )
       return json({ error: "missing" }, 404);
     if (
@@ -154,6 +164,7 @@ export function createRedisEye({
             ? text
             : text
                 .replaceAll("__ROOT__", basePath)
+                .replaceAll("__ASSETS__", `${basePath}/${assetPath}`)
                 .replaceAll("__LOCALE__", language),
         );
       }

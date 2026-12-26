@@ -1,6 +1,6 @@
 {
   "name": "@feshkalialiakbar-spec/redis-eye",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "A Redis explorer and command console in English, Persian and Arabic",
   "repository": "github:feshkalialiakbar-spec/redis-eye",
