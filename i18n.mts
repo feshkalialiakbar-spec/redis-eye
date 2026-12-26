@@ -11,6 +11,16 @@ export const labels = {
   connected: { en: "Connected", fa: "متصل", ar: "متصل" },
   loading: { en: "Loading…", fa: "در حال بارگذاری…", ar: "جارٍ التحميل…" },
   readOnly: { en: "Read only", fa: "فقط خواندنی", ar: "للقراءة فقط" },
+  readDenied: {
+    en: "Reading keys requires read permission.",
+    fa: "مشاهدهٔ کلیدها به مجوز خواندن نیاز دارد.",
+    ar: "عرض المفاتيح يتطلب إذن القراءة.",
+  },
+  createOnly: {
+    en: "You can create a key in this profile.",
+    fa: "می‌توانید در این نمایه کلید ایجاد کنید.",
+    ar: "يمكنك إنشاء مفتاح في هذا الملف الشخصي.",
+  },
   writeEnabled: {
     en: "Writes enabled",
     fa: "نوشتن مجاز است",

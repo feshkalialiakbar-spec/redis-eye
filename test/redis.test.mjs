@@ -48,6 +48,7 @@ test("host access, origin, JSON and private configuration", async () => {
       label: "work",
       prefix: "app:",
       writable: false,
+      writeOperations: [],
       shortcuts: [],
     },
   ]);
@@ -160,10 +161,11 @@ test(
     }
     await t.test("write scopes and identity, redacted outcome", async () => {
       const events = [];
+      const permissions = { read: false, create: true, update: false, delete: false };
       const handle = createRedisEye({
         profiles: [{ ...profile, writePrefixes: ["cache:"] }],
         origin,
-        authorize: () => ({ subject: "operator", write: true }),
+        authorize: () => ({ subject: "operator", permissions }),
         audit: (e) => {
           events.push(e);
         },
@@ -189,9 +191,23 @@ test(
         !JSON.stringify(events).includes("cache:1") &&
           !JSON.stringify(events).includes("sensitive value"),
       );
-      await withRedis(profile, (redis) =>
-        redis.command("DEL", profile.prefix + "cache:1"),
-      );
+
+      const rpc = (payload) =>
+        handle(request({ profile: profile.id, key: "cache:1", ...payload }));
+      const inspect = { action: "inspect" };
+      assert.equal((await rpc(inspect)).status, 403);
+      permissions.read = true;
+      const snapshot = await (await rpc(inspect)).json();
+      const edit = { action: "write", confirm: "cache:1", version: snapshot.version };
+      assert.equal((await rpc({ ...edit, op: "update", value: "edited" })).status, 403);
+      permissions.update = true;
+      assert.equal((await rpc({ ...edit, op: "update", value: "edited" })).status, 200);
+      const current = await (await rpc(inspect)).json();
+      const remove = { ...edit, op: "delete", version: current.version };
+      assert.equal((await rpc(remove)).status, 403);
+      permissions.read = false;
+      permissions.delete = true;
+      assert.equal((await rpc(remove)).status, 200);
     });
     const raw = (...args) =>
       withRedis(profile, (redis) => redis.command(...args));

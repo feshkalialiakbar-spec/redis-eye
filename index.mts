@@ -2,6 +2,8 @@ import type {
   RedisEyeOptions,
   AuditEvent,
   RedisEyeProfile,
+  Mutation,
+  RedisEyePermissions,
 } from "./contracts.mjs";
 import { parseRequest } from "./validate.mjs";
 export type * from "./contracts.mjs";
@@ -26,6 +28,17 @@ const security = {
   "Content-Security-Policy":
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
 };
+const mutationPermissions = {
+  create: "create",
+  delete: "delete",
+  expire: "update",
+  persist: "update",
+  update: "update",
+  put: "update",
+  remove: "update",
+} as const satisfies Record<Mutation["op"], keyof RedisEyePermissions>;
+const mutationOperations = Object.keys(mutationPermissions) as Mutation["op"][];
+
 function json(body: unknown, status = 200) {
   return Response.json(body, { status, headers: security });
 }
@@ -118,6 +131,19 @@ export function createRedisEye({
     }
     if (identity instanceof Response) return identity;
     if (!identity?.subject) return json({ error: "unauthorized" }, 401);
+    const permissions = identity.permissions ?? {
+      read: true,
+      create: identity.write === true,
+      update: identity.write === true,
+      delete: identity.write === true,
+    };
+    const writeOperations = mutationOperations.filter((op) => {
+      const permission = mutationPermissions[op];
+      return (
+        permissions[permission] === true &&
+        (permission !== "update" || permissions.read === true)
+      );
+    });
     if (!rpc) {
       const [file, mime] = assets.get(route)!;
       if (!loaded.has(file)) {
@@ -144,22 +170,30 @@ export function createRedisEye({
         typeof raw === "object" &&
         "action" in raw &&
         raw.action === "write" &&
-        identity.write !== true
+        writeOperations.length === 0
       )
         throw failure("readonly", 403);
       const input = parseRequest(raw);
       if (input.action === "config")
         return json({
           backPath,
+          readable: permissions.read === true,
           profiles: profiles.map((p) => ({
             id: p.id,
             label: p.label || p.id,
             prefix: p.prefix || "",
             shortcuts: p.shortcuts || [],
             writePrefixes: p.writePrefixes,
-            writable: p.writable === true && identity.write === true,
+            writable: p.writable === true && writeOperations.length > 0,
+            writeOperations: p.writable === true ? writeOperations : [],
           })),
         });
+      if (input.action === "write") {
+        if (!writeOperations.includes(input.op))
+          throw failure("readonly", 403);
+      } else if (permissions.read !== true) {
+        throw failure("forbidden", 403);
+      }
       const profile = connections.get(input.profile);
       if (!profile) throw failure("config", 422);
       if (input.action === "history")
@@ -176,7 +210,7 @@ export function createRedisEye({
         throw failure("busy", 429);
       let outcome: AuditEvent["outcome"] = "failed";
       try {
-        const response = await execute(profile, input, identity.write === true);
+        const response = await execute(profile, input, input.action === "write");
         outcome = "ok";
         return json({
           ...response,
@@ -197,17 +231,7 @@ export function createRedisEye({
             time: new Date().toISOString(),
             profile: profile.id,
             subject: identity.subject,
-            operation: [
-              "create",
-              "delete",
-              "expire",
-              "persist",
-              "update",
-              "put",
-              "remove",
-            ].includes(input.op)
-              ? input.op
-              : "unknown",
+            operation: input.op,
             keyHash: createHash("sha256")
               .update(typeof input.key === "string" ? input.key : "")
               .digest("hex")

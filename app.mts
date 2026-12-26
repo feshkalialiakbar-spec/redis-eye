@@ -17,9 +17,9 @@ import type {
 type Language = "fa" | "en" | "ar";
 type Profile = Pick<
   RedisEyeProfile,
-  "id" | "label" | "shortcuts" | "prefix" | "writable" | "writePrefixes"
->;
-type Config = { profiles: Profile[]; backPath?: string };
+  "id" | "label" | "shortcuts" | "prefix" | "writePrefixes"
+> & { writeOperations: Mutation["op"][] };
+type Config = { profiles: Profile[]; backPath?: string; readable: boolean };
 type Tab = "explorer" | "console" | "overview" | "history";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -274,6 +274,7 @@ function setup() {
   }, 10000);
 }
 function show(name: Tab) {
+  if (!config.readable && name !== "explorer") return;
   tab = name;
   tabs.forEach((item) => {
     $(item).hidden = item !== tab;
@@ -290,8 +291,10 @@ function connect() {
   profile = config.profiles.find((p) => p.id === select("profile").value)!;
   alertError();
   $("scope").textContent = profile.prefix || "";
-  $("access").textContent = t(profile.writable ? "writeEnabled" : "readOnly");
-  $("create").hidden = !profile.writable;
+  const canCreate = profile.writeOperations.includes("create");
+  const accessLabel = profile.writeOperations.length ? "writeEnabled" : "readOnly";
+  $("access").textContent = t(config.readable ? accessLabel : "readDenied");
+  $("create").hidden = !canCreate;
   $("cmd").textContent = input("cmd").value = "";
   $("output").textContent =
     $("events").textContent =
@@ -301,6 +304,12 @@ function connect() {
   $("status").className = "";
   $("status").textContent = t("loading");
   $("access").title = (profile.writePrefixes ?? []).join(" · ");
+  if (!config.readable) {
+    show("explorer");
+    $("status").textContent = "";
+    $("hint").textContent = canCreate ? t("createOnly") : "";
+    return;
+  }
   const chips = profile.shortcuts ?? [];
   $("chips").innerHTML = chips.length
     ? `<small>${t("shortcuts")}</small>` +
@@ -519,15 +528,16 @@ async function inspect(key: string, position = "0") {
     }
   }
 }
-function canWrite(key: string) {
+function canWrite(op: Mutation["op"], key: string) {
   return (
-    profile.writable &&
+    profile.writeOperations.includes(op) &&
     (!profile.writePrefixes ||
       profile.writePrefixes.some((p) => key.startsWith(p)))
   );
 }
 function render(data: Inspection) {
-  const editable = canWrite(data.key) && !!data.version;
+  const canEdit = (op: Mutation["op"]) =>
+    !!data.version && canWrite(op, data.key);
   const raw = format(data.value);
   const meta = typeof data.value === "string" ? describeValue(raw) : null;
   const value = meta?.pretty ?? raw;
@@ -539,7 +549,18 @@ function render(data: Inspection) {
     ["idle", data.idle == null ? null : duration(data.idle * 1000)],
   ] as const;
   const act = (op: Mutation["op"]) =>
-    `<button data-op="${op}" class="${op === "delete" ? "danger" : ""}">${t(op)}</button>`;
+    canEdit(op)
+      ? `<button data-op="${op}" class="${op === "delete" ? "danger" : ""}">${t(op)}</button>`
+      : "";
+  let valueAction = "";
+  if (data.type === "string" && !raw.includes("\r")) valueAction = act("update");
+  if (data.type !== "string" && data.type !== "list") valueAction = act("put");
+  const actions = [
+    valueAction,
+    act("expire"),
+    data.ttl >= 0 ? act("persist") : "",
+    act("delete"),
+  ].join("");
   let contents = "";
   if (data.rows) {
     contents = data.rows
@@ -548,8 +569,8 @@ function render(data: Inspection) {
           [field, val],
           i,
         ) => `<div class="pair"><code dir="ltr">${esc(format(field))}</code><code dir="ltr">${esc(format(val))}</code>
- ${editable && data.type !== "set" ? `<button class="mini" data-put="${i}">${t("update")}</button>` : ""}
- ${editable && data.type !== "list" && data.rows!.length > 1 ? `<button class="mini danger" data-remove="${i}">${t("remove")}</button>` : ""}</div>`,
+ ${canEdit("put") && data.type !== "set" ? `<button class="mini" data-put="${i}">${t("update")}</button>` : ""}
+ ${canEdit("remove") && data.type !== "list" && data.rows!.length > 1 ? `<button class="mini danger" data-remove="${i}">${t("remove")}</button>` : ""}</div>`,
       )
       .join("");
     if (data.next !== "0")
@@ -570,8 +591,8 @@ function render(data: Inspection) {
    .join("")}</div>
  ${data.truncated ? `<p class="warning">${t("truncated")}</p>` : ""}${contents}
  ${
-   editable
-     ? `<div class="row actions">${data.type === "string" ? (raw.includes("\r") ? "" : act("update")) : data.type === "list" ? "" : act("put")}${act("expire")}${data.ttl >= 0 ? act("persist") : ""}${act("delete")}</div>`
+   actions
+     ? `<div class="row actions">${actions}</div>`
      : `<p class="muted">${!data.version ? t("denied") : t("readOnly")}</p>`
  }`;
   const copy = async (text: string) => {
@@ -622,6 +643,7 @@ function render(data: Inspection) {
       );
 }
 function edit(op: Mutation["op"], data?: Inspection, pair?: Cell[]) {
+  if (!profile?.writeOperations.includes(op)) return;
   const form = $<HTMLFormElement>("edit");
   const fieldName =
     data?.type === "list"
@@ -660,7 +682,7 @@ function edit(op: Mutation["op"], data?: Inspection, pair?: Cell[]) {
       $("issue").textContent = errors.confirm[lang];
       return;
     }
-    if (!canWrite(key)) {
+    if (!canWrite(op, key)) {
       $("issue").textContent = errors.readonly[lang];
       return;
     }
@@ -707,6 +729,7 @@ function edit(op: Mutation["op"], data?: Inspection, pair?: Cell[]) {
       await rpc({ profile: profile.id, ...mutation });
       dialog.close();
       toast(t("changed"));
+      if (!config.readable || currentEpoch !== epoch) return;
       void health();
       if (op === "delete") {
         rows.delete(key);
@@ -796,6 +819,14 @@ try {
   if (config.backPath) {
     $("back").hidden = false;
     $<HTMLAnchorElement>("back").href = config.backPath;
+  }
+  if (!config.readable) {
+    for (const id of [
+      "find", "chips", "keys", "count", "sort", "results", "more", "detail",
+      "refresh", ...tabs.map((tab) => "tab-" + tab),
+    ]) {
+      $(id).hidden = true;
+    }
   }
   $("profile").innerHTML = config.profiles
     .map(

@@ -17,8 +17,16 @@ export interface RedisEyeProfile {
   writePrefixes?: string[];
   shortcuts?: { label: Record<"fa" | "en" | "ar", string>; pattern: string }[];
 }
+export interface RedisEyePermissions {
+  read: boolean;
+  create: boolean;
+  update: boolean;
+  delete: boolean;
+}
 export type RedisEyeIdentity =
-  { subject: string; write?: boolean } | Response | null;
+  | { subject: string; write?: boolean; permissions?: RedisEyePermissions }
+  | Response
+  | null;
 export interface AuditEvent {
   time: string;
   profile: string;
