@@ -151,7 +151,8 @@ export function createRedisEye({
       const permission = mutationPermissions[op];
       return (
         permissions[permission] === true &&
-        (permission !== "update" || permissions.read === true)
+        (permission !== "update" || permissions.read === true) &&
+        (op !== "expire" || permissions.delete === true)
       );
     });
     if (!rpc) {

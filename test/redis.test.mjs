@@ -204,6 +204,8 @@ test(
       assert.equal((await rpc({ ...edit, op: "update", value: "edited" })).status, 200);
       const current = await (await rpc(inspect)).json();
       const remove = { ...edit, op: "delete", version: current.version };
+      const expire = { ...remove, op: "expire", seconds: 30 };
+      assert.equal((await rpc(expire)).status, 403);
       assert.equal((await rpc(remove)).status, 403);
       permissions.read = false;
       permissions.delete = true;
